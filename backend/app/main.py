@@ -42,11 +42,18 @@ async def lifespan(app):
             print(f"[portal] el pedido #{oid} había quedado a medias y se recuperó", flush=True)
     except Exception as e:
         print(f"[portal] no se pudo revisar pedidos interrumpidos: {e!r}", flush=True)
+    try:
+        from . import cronos_fijas
+        n = cronos_fijas.generar_meses()
+        if n:
+            print(f"[portal] tareas del mes listas en {n} grupo(s)", flush=True)
+    except Exception as e:
+        print(f"[portal] no se pudieron armar las tareas del mes: {e!r}", flush=True)
     threading.Thread(target=_calentar, daemon=True, name="calentar-indice").start()
     yield
 
 
-app = FastAPI(title="Portal de documentación SERVELEC", version="0.2", lifespan=lifespan)
+app = FastAPI(title="Portal SERVELEC", version="0.3", lifespan=lifespan)
 app.add_middleware(CabecerasSeguras)
 
 

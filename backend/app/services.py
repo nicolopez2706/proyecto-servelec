@@ -7,7 +7,7 @@ import secrets
 import threading
 from pathlib import Path
 
-from . import engine, events
+from . import codificacion, engine, events
 from .config import settings
 from .db import connect
 from .permissions import PermissionDenied, SERVICE_ROLE, can, require, ROLES
@@ -843,7 +843,49 @@ def generate_code(user, code, desc, kind="", alts=None, request_id=None):
         con.commit()
     finally:
         con.close()
-    return {"code": code, "desc": desc, "kind": kind, "alts": alts}
+    lectura = codificacion.leer(code)
+    return {"code": code, "desc": desc, "kind": kind, "alts": alts,
+            "regla": {k: lectura[k] for k in ("familia", "valido", "errores", "avisos", "descripcion")}}
+
+
+# ---------- reglas de codificacion (instructivos I.FP02) ----------
+def codif_familias(user):
+    require(user, "view")
+    return codificacion.familias()
+
+
+def codif_leer(user, code):
+    require(user, "view")
+    r = codificacion.leer(code)
+    r["en_catalogo"] = bool(r["codigo"]) and code_exists(r["codigo"])
+    return r
+
+
+def _codigos_conocidos():
+    con = connect()
+    try:
+        cat = {r["code"] for r in con.execute("SELECT code FROM catalog")}
+    finally:
+        con.close()
+    return set(engine.code_usage(settings.docs_root)) | cat
+
+
+def codif_generar(user, familia, valores):
+    """Arma el codigo con la regla de la familia. En transformadores, si no viene el N.º cronologico, lo calcula
+    con los codigos que ya existen (planillas + catalogo). Avisa si el codigo ya existe."""
+    require(user, "view")
+    valores = dict(valores or {})
+    conocidos = None
+    if str(familia).upper() == "TRAFO" and not valores.get("crono"):
+        conocidos = _codigos_conocidos()
+        valores["crono"] = codificacion.siguiente_cronologico(valores.get("modelo", ""), valores.get("potencia", ""), conocidos)
+    r = codificacion.generar(familia, valores)
+    if conocidos is None:
+        conocidos = _codigos_conocidos()
+    r["ya_existe"] = r["codigo"] in conocidos
+    if r["ya_existe"]:
+        r["avisos"].append(f"{r['codigo']} ya existe (en planillas o en el catálogo).")
+    return r
 
 
 # ---------- solicitudes de codigo ----------
@@ -959,8 +1001,9 @@ def links_repair(user, dry_run=True):
 
 
 def people(user):
-    """Correo -> nombre, para mostrar nombres en vez de correos. Lo puede ver cualquier usuario."""
-    require(user, "view")
+    """Correo -> nombre, para mostrar nombres en vez de correos. Lo puede ver cualquier usuario (de cualquier módulo)."""
+    if not (can(user["role"], "view") or can(user["role"], "crono")):
+        require(user, "view")
     con = connect()
     try:
         return {r["email"]: r["name"] for r in con.execute("SELECT email,name FROM users")}

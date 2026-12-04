@@ -79,17 +79,30 @@ def find_soffice():
     return None
 
 
+TANDA_XLS = 20     # archivos por llamada a LibreOffice: con cientos de rutas largas la orden supera el límite de Windows (~32.000 caracteres)
+
+
 def convert_to_xlsx(paths, outdir):
-    """Convierte .xls a .xlsx en 'outdir' (una sola llamada a LibreOffice para todos)."""
+    """Convierte .xls a .xlsx en 'outdir', en tandas de hasta TANDA_XLS archivos por llamada a LibreOffice.
+    Si una tanda falla, se sigue con las demás: los archivos que no se pudieron convertir simplemente no aparecen en 'outdir'."""
     exe = find_soffice()
     if not exe:
         raise RuntimeError("falta LibreOffice para leer .xls (instalarlo o definir SOFFICE_PATH)")
+    paths = list(paths)
     profile = Path(tempfile.mkdtemp(prefix="lo_profile_"))
+    errores = []
     try:
         cmd = [exe, f"-env:UserInstallation={profile.as_uri()}", "--headless", "--convert-to", "xlsx", "--outdir", str(outdir)]
-        subprocess.run(cmd + [str(p) for p in paths], check=True, capture_output=True, timeout=600)
+        for i in range(0, len(paths), TANDA_XLS):
+            tanda = paths[i:i + TANDA_XLS]
+            try:
+                subprocess.run(cmd + [str(p) for p in tanda], check=True, capture_output=True, timeout=600)
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as e:
+                errores.append(e)
     finally:
         shutil.rmtree(profile, ignore_errors=True)
+    if errores and len(errores) * TANDA_XLS >= len(paths):         # fallaron todas las tandas: que se vea el error real
+        raise errores[0]
     return {Path(p): Path(outdir) / (Path(p).stem + ".xlsx") for p in paths}
 
 

@@ -61,3 +61,18 @@ def test_health_solo_sistemas(env):
     st, d = call("GET", "/api/health", sis)
     assert st == 200 and "libreoffice" in d and ".ods" in d["formatos"]
     assert call("GET", "/api/health", login("ger@x"))[0] == 403
+
+
+def test_codificacion_http(env):
+    ab, ing = login("ab@x"), login("ing@x")
+    st, f = call("GET", "/api/codificacion/familias", ab)
+    assert st == 200 and any(x["id"] == "RC" for x in f)
+    st, r = call("POST", "/api/codificacion/leer", ab, {"code": "rit4h2ma"})
+    assert st == 200 and r["valido"] and r["modelo_comercial"] == "RCTI-110V-50A-CD-L" and r["en_catalogo"] is False
+    st, r = call("POST", "/api/codificacion/generar", ab, {"familia": "TRAFO", "valores": {"modelo": "TAT", "potencia": "100K", "version": "A"}})
+    assert st == 200 and r["codigo"] == "TAT100K001AA" and not r["ya_existe"]
+    assert call("POST", "/api/codificacion/generar", ab, {"familia": "RC", "valores": {"modelo": "RIT"}})[0] == 400
+    st, g = call("POST", "/api/codes", ing, {"code": "RIT4R2MA", "desc": "Cargador mal codificado", "kind": "producto"})
+    assert st == 200 and g["regla"]["familia"] == "RC" and not g["regla"]["valido"]   # se avisa, no se bloquea
+    st, r = call("POST", "/api/codificacion/generar", ab, {"familia": "RC", "valores": {"modelo": "RIT", "tension": "4", "corriente": "R", "cadenas": "2", "version": "M"}})
+    assert st == 200 and r["ya_existe"] and not r["valido"]
